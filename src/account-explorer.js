@@ -242,6 +242,15 @@ export class AccountExplorer extends LitElement {
         margin-left: auto;
         border-radius: 999px;
       }
+      /* aria-disabled, not disabled: a disabled button drops keyboard focus the moment a refresh starts. */
+      .refresh[aria-disabled='true'],
+      .refresh[aria-disabled='true']:hover {
+        background: var(--rx-color-background);
+        border-color: var(--rx-color-border);
+        color: inherit;
+        cursor: progress;
+        opacity: 0.6;
+      }
       .refresh svg {
         width: 16px;
         height: 16px;
@@ -725,7 +734,7 @@ export class AccountExplorer extends LitElement {
             class="btn refresh ${this._status === 'loading' ? 'spinning' : ''}"
             type="button"
             aria-label="Refresh accounts"
-            ?disabled=${this._status === 'loading'}
+            aria-disabled=${this._status === 'loading' ? 'true' : 'false'}
             @click=${this._refresh}
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

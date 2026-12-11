@@ -333,11 +333,13 @@ describe('account-explorer freshness', () => {
   afterEach(() => {
     document.body.innerHTML = '';
     window.history.replaceState(null, '', '/');
+    delete document.visibilityState; // drop the stub from setVisibility; falls back to the real getter
     vi.useRealTimers();
   });
 
   const updatedText = (el) => el.shadowRoot.querySelector('.updated').textContent.trim();
   const refreshButton = (el) => el.shadowRoot.querySelector('button.refresh');
+  const refreshBusy = (el) => refreshButton(el).getAttribute('aria-disabled') === 'true';
   const setVisibility = (state) => {
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
     document.dispatchEvent(new Event('visibilitychange'));
@@ -361,16 +363,17 @@ describe('account-explorer freshness', () => {
     const el = await mount();
     calls[0].resolve({ total: 1, rows: [account(1)] });
     await flush(el);
-    expect(refreshButton(el).disabled).toBe(false);
+    expect(refreshBusy(el)).toBe(false);
 
     refreshButton(el).click();
     await flush(el);
     expect(calls).toHaveLength(2); // a fresh request, not a cache hit
-    expect(refreshButton(el).disabled).toBe(true); // busy while loading
+    expect(refreshBusy(el)).toBe(true); // busy while loading
+    expect(refreshButton(el).disabled).toBe(false); // but never truly disabled, so keyboard focus is not lost
 
     calls[1].resolve({ total: 1, rows: [account(1, { arr: 999 })] });
     await flush(el);
-    expect(refreshButton(el).disabled).toBe(false);
+    expect(refreshBusy(el)).toBe(false);
     expect(updatedText(el)).toBe('Updated just now');
   });
 
@@ -379,10 +382,58 @@ describe('account-explorer freshness', () => {
     const el = await mount();
     calls[0].resolve({ total: 50, rows: [account(1)] });
     await flush(el);
-    expect(accountsCache.size).toBe(1);
+    el.shadowRoot.querySelectorAll('nav button')[1].click(); // Next -> page 2
+    await flush(el);
+    calls[1].resolve({ total: 50, rows: [account(11)] });
+    await flush(el);
+    expect(accountsCache.size).toBe(2);
+
+    refreshButton(el).click(); // refresh page 2
+    await flush(el);
+    expect(calls).toHaveLength(3);
+    expect(accountsCache.size).toBe(1); // page 2 dropped, page 1 kept
+    calls[2].resolve({ total: 50, rows: [account(11, { arr: 5 })] });
+    await flush(el);
+    expect(accountsCache.size).toBe(2);
+
+    el.shadowRoot.querySelectorAll('nav button')[0].click(); // Previous -> page 1, still cached
+    await flush(el);
+    expect(calls).toHaveLength(3); // no request: page 1 survived the refresh
+    expect(rowNames(el)).toEqual(['Account 1']);
+  });
+
+  it('Refresh that fails shows the error state, and Retry recovers', async () => {
+    const calls = deferredFetch();
+    const el = await mount();
+    calls[0].resolve({ total: 1, rows: [account(1)] });
+    await flush(el);
+
     refreshButton(el).click();
     await flush(el);
-    expect(accountsCache.size).toBe(0); // only the one entry existed, and it was dropped
+    for (let i = 1; i <= 3; i++) {
+      calls[i].reject(new Error('503 Service Unavailable'));
+      await flush(el);
+      await vi.advanceTimersByTimeAsync(RETRY_BASE_DELAY_MS * 2 ** (i - 1));
+    }
+    expect(el.shadowRoot.querySelector('[role="alert"]')).not.toBeNull();
+    expect(updatedText(el)).toBe(''); // no "Updated" claim while showing an error
+    expect(accountsCache.size).toBe(0); // the refreshed page was dropped and the failure not cached
+    expect(refreshBusy(el)).toBe(false);
+
+    refreshButton(el).click(); // Refresh also works from the error state
+    await flush(el);
+    calls.at(-1).resolve({ total: 1, rows: [account(1)] });
+    await flush(el);
+    expect(el.shadowRoot.querySelector('[role="alert"]')).toBeNull();
+    expect(rowNames(el)).toEqual(['Account 1']);
+  });
+
+  it('ignores a Refresh click while a load is already running', async () => {
+    const calls = deferredFetch();
+    const el = await mount(); // first load still in flight
+    refreshButton(el).click();
+    await flush(el);
+    expect(calls).toHaveLength(1);
   });
 
   it('refetches when the tab becomes visible after the cache has expired', async () => {
@@ -403,6 +454,40 @@ describe('account-explorer freshness', () => {
     setVisibility('visible');
     await flush(el);
     expect(calls).toHaveLength(2);
+  });
+
+  it('does not refetch on return while loading, in the error state, or off the accounts route', async () => {
+    const calls = deferredFetch();
+    const el = await mount();
+    // 1. still loading the first page
+    setVisibility('visible');
+    await flush(el);
+    expect(calls).toHaveLength(1);
+
+    // 2. error state (retries exhausted)
+    for (let i = 0; i < 3; i++) {
+      calls[i].reject(new Error('503 Service Unavailable'));
+      await flush(el);
+      await vi.advanceTimersByTimeAsync(RETRY_BASE_DELAY_MS * 2 ** i);
+    }
+    expect(el.shadowRoot.querySelector('[role="alert"]')).not.toBeNull();
+    const afterErrors = calls.length;
+    setVisibility('visible');
+    await flush(el);
+    expect(calls).toHaveLength(afterErrors);
+
+    // 3. on /health, even with an expired cache
+    el.shadowRoot.querySelector('[role="alert"] button').click();
+    await flush(el);
+    calls.at(-1).resolve({ total: 1, rows: [account(1)] });
+    await flush(el);
+    el.shadowRoot.querySelector('a[href="/health"]').click();
+    await flush(el);
+    const onHealth = calls.length;
+    await vi.advanceTimersByTimeAsync(CACHE_TTL_MS + 1);
+    setVisibility('visible');
+    await flush(el);
+    expect(calls).toHaveLength(onHealth);
   });
 
   it('stops listening and ticking once removed from the page', async () => {
