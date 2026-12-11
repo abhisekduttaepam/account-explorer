@@ -1,0 +1,33 @@
+:root {
+  --rx-font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --rx-font-size-sm: 12px;
+  --rx-font-size-md: 14px;
+  --rx-font-size-lg: 18px;
+
+  --rx-color-text: #151920;
+  --rx-color-text-secondary: #5c6370;
+  --rx-color-background: #ffffff;
+  --rx-color-background-secondary: #f4f5f7;
+  --rx-color-border: rgb(209 211 215);
+  --rx-color-focus: #1a73e8;
+
+  --rx-color-green: #2e7d32;
+  --rx-color-yellow: #b26a00;
+  --rx-color-red: #c62828;
+
+  --rx-space-xs: 4px;
+  --rx-space-sm: 8px;
+  --rx-space-md: 16px;
+  --rx-space-lg: 24px;
+
+  --rx-radius: 6px;
+}
+
+body {
+  margin: 0;
+  padding: var(--rx-space-lg);
+  font-family: var(--rx-font-family);
+  font-size: var(--rx-font-size-md);
+  color: var(--rx-color-text);
+  background: var(--rx-color-background-secondary);
+}

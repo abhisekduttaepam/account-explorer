@@ -1,0 +1,21 @@
+{
+  "name": "account-explorer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "lit": "3.2.1"
+  },
+  "devDependencies": {
+    "happy-dom": "15.11.7",
+    "vite": "5.4.11",
+    "vitest": "2.1.8"
+  }
+}
