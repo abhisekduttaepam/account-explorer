@@ -36,6 +36,8 @@
 
   --rx-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.05);
   --rx-shadow-md: 0 4px 16px rgb(0 0 0 / 0.06), 0 1px 3px rgb(0 0 0 / 0.04);
+  --rx-shadow-lg: -8px 0 32px rgb(16 24 40 / 0.18);
+  --rx-color-backdrop: rgb(16 24 40 / 0.4);
   --rx-focus-ring: 0 0 0 3px rgb(59 91 219 / 0.2);
   --rx-transition: 150ms ease;
 }

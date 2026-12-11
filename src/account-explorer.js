@@ -152,6 +152,12 @@ export class AccountExplorer extends LitElement {
         .refresh-label {
           display: none;
         }
+        /* 44 x 44 px touch target (icon-only on small screens). */
+        .refresh {
+          min-width: 44px;
+          min-height: 44px;
+          justify-content: center;
+        }
         .app-header-inner {
           gap: var(--rx-space-md);
         }
@@ -676,7 +682,7 @@ export class AccountExplorer extends LitElement {
   render() {
     // Single root element: keeps every dynamic part inside an element (happy-dom mis-parses root-level markers).
     return html`<div class="shell" @click=${this._onNavClick}>
-      <header class="app-header">
+      <header class="app-header" ?inert=${this._route === '/' && this._selectedId !== null}>
         <div class="app-header-inner">
           <a class="brand" href="/" aria-label="Account Explorer home">
             <span class="logo" aria-hidden="true">

@@ -241,6 +241,55 @@ describe('account-explorer', () => {
     await el.updateComplete;
     expect(el.shadowRoot.querySelector('account-detail-panel')).toBeNull();
   });
+
+  it('makes the header and the list inert while the panel is open, and restores them on close', async () => {
+    const calls = deferredFetch();
+    fetchAccountDetail.mockResolvedValue({ ...account(1), contacts: [], openCases: 3 });
+    const el = await mount();
+    calls[0].resolve({ total: 1, rows: [account(1)] });
+    await flush(el);
+    const header = el.shadowRoot.querySelector('header.app-header');
+    const list = () => el.shadowRoot.querySelector('.list > div');
+    expect(header.hasAttribute('inert')).toBe(false);
+
+    el.shadowRoot.querySelector('tr.row').click();
+    await el.updateComplete;
+    expect(header.hasAttribute('inert')).toBe(true);
+    expect(list().hasAttribute('inert')).toBe(true);
+    // The dialog itself must stay reachable: it is not inside anything inert.
+    expect(el.shadowRoot.querySelector('account-detail-panel').closest('[inert]')).toBeNull();
+
+    el.shadowRoot.querySelector('account-detail-panel').dispatchEvent(new CustomEvent('close'));
+    await el.updateComplete;
+    expect(header.hasAttribute('inert')).toBe(false);
+    expect(list().hasAttribute('inert')).toBe(false);
+  });
+
+  it('drops the open panel when Back leaves the accounts route, and does not reopen it on return', async () => {
+    const calls = deferredFetch();
+    fetchAccountDetail.mockResolvedValue({ ...account(1), contacts: [], openCases: 3 });
+    const el = await mount();
+    calls[0].resolve({ total: 1, rows: [account(1)] });
+    await flush(el);
+    el.shadowRoot.querySelector('tr.row').click();
+    await el.updateComplete;
+    expect(el.shadowRoot.querySelector('account-detail-panel')).not.toBeNull();
+
+    window.history.pushState(null, '', '/health');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    await el.updateComplete;
+    expect(el.shadowRoot.querySelector('account-detail-panel')).toBeNull();
+    expect(el.shadowRoot.querySelector('[inert]')).toBeNull();
+    expect(el.shadowRoot.querySelector('health-page')).not.toBeNull();
+
+    // Coming back to the list must not reopen the old panel (a stale selection would).
+    window.history.pushState(null, '', '/');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    await flush(el);
+    expect(el.shadowRoot.querySelector('account-detail-panel')).toBeNull();
+    expect(el.shadowRoot.querySelector('header.app-header').hasAttribute('inert')).toBe(false);
+    expect(el.shadowRoot.querySelector('.list > div').hasAttribute('inert')).toBe(false);
+  });
 });
 
 describe('account-explorer caching and request counters', () => {
