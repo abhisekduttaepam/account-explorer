@@ -16,9 +16,23 @@ export const buttonStyles = css`
     border: 1px solid var(--rx-color-border);
     border-radius: var(--rx-radius);
     background: var(--rx-color-background);
+    font-weight: 500;
+    box-shadow: var(--rx-shadow-sm);
+    transition: background var(--rx-transition), border-color var(--rx-transition), box-shadow var(--rx-transition);
   }
   .btn:hover:not(:disabled) {
-    background: var(--rx-color-background-secondary);
+    background: var(--rx-color-brand-soft);
+    border-color: var(--rx-color-brand);
+    color: var(--rx-color-brand-strong);
+  }
+  .btn.primary {
+    background: var(--rx-color-brand);
+    border-color: var(--rx-color-brand);
+    color: var(--rx-color-background);
+  }
+  .btn.primary:hover:not(:disabled) {
+    background: var(--rx-color-brand-strong);
+    color: var(--rx-color-background);
   }
   .btn:disabled {
     cursor: not-allowed;
@@ -31,8 +45,8 @@ export const badgeStyles = css`
     display: inline-flex;
     align-items: center;
     gap: var(--rx-space-xs);
-    padding: 2px var(--rx-space-sm);
-    border: 1px solid currentColor;
+    padding: 2px 10px;
+    border: 1px solid transparent;
     border-radius: 999px;
     font-size: var(--rx-font-size-sm);
     font-weight: 600;
@@ -44,7 +58,7 @@ export const badgeStyles = css`
     border-radius: 50%;
     background: currentColor;
   }
-  .badge.green { color: var(--rx-color-green); }
-  .badge.yellow { color: var(--rx-color-yellow); }
-  .badge.red { color: var(--rx-color-red); }
+  .badge.green { color: var(--rx-color-green); background: var(--rx-color-green-soft); }
+  .badge.yellow { color: var(--rx-color-yellow); background: var(--rx-color-yellow-soft); }
+  .badge.red { color: var(--rx-color-red); background: var(--rx-color-red-soft); }
 `;

@@ -22,30 +22,68 @@ export class HealthPage extends LitElement {
         font-family: var(--rx-font-family);
         color: var(--rx-color-text);
       }
+      .page-head {
+        margin-bottom: var(--rx-space-lg);
+      }
       h1 {
-        margin: 0 0 var(--rx-space-xs);
-        font-size: var(--rx-font-size-lg);
+        margin: 0;
+        font-size: 24px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
       }
       .note {
-        margin: 0 0 var(--rx-space-md);
+        margin: var(--rx-space-xs) 0 0;
         color: var(--rx-color-text-secondary);
-        font-size: var(--rx-font-size-sm);
       }
       .summary {
         display: flex;
         align-items: center;
         gap: var(--rx-space-md);
         margin-bottom: var(--rx-space-md);
+        padding: var(--rx-space-md) var(--rx-space-lg);
+        background: var(--rx-color-background);
+        border: 1px solid var(--rx-color-border-subtle);
+        border-radius: var(--rx-radius-lg);
+        box-shadow: var(--rx-shadow-md);
+        font-weight: 500;
+      }
+      .summary .badge {
+        font-size: var(--rx-font-size-md);
+        padding: 4px 14px;
       }
       dl {
         display: grid;
-        grid-template-columns: max-content 1fr;
-        gap: var(--rx-space-sm) var(--rx-space-lg);
-        margin: 0 0 var(--rx-space-md);
-        padding: var(--rx-space-md);
+        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+        gap: var(--rx-space-md);
+        margin: 0 0 var(--rx-space-lg);
+      }
+      .stat {
+        padding: var(--rx-space-lg);
         background: var(--rx-color-background);
-        border: 1px solid var(--rx-color-border);
-        border-radius: var(--rx-radius);
+        border: 1px solid var(--rx-color-border-subtle);
+        border-radius: var(--rx-radius-lg);
+        box-shadow: var(--rx-shadow-md);
+      }
+      .stat.accent {
+        background: var(--rx-color-brand-soft);
+        border-color: var(--rx-color-brand-soft);
+      }
+      dt {
+        color: var(--rx-color-text-secondary);
+        font-size: var(--rx-font-size-sm);
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+      }
+      dd {
+        margin: var(--rx-space-sm) 0 0;
+        font-size: 32px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        font-variant-numeric: tabular-nums;
+      }
+      .stat.accent dd {
+        color: var(--rx-color-brand-strong);
       }
       .actions {
         display: flex;
@@ -54,17 +92,9 @@ export class HealthPage extends LitElement {
         gap: var(--rx-space-sm);
       }
       .cache-note {
-        margin: var(--rx-space-xs) 0 0;
+        margin: var(--rx-space-sm) 0 0;
         color: var(--rx-color-text-secondary);
         font-size: var(--rx-font-size-sm);
-      }
-      dt {
-        color: var(--rx-color-text-secondary);
-      }
-      dd {
-        margin: 0;
-        font-weight: 600;
-        font-variant-numeric: tabular-nums;
       }
     `,
   ];
@@ -100,26 +130,28 @@ export class HealthPage extends LitElement {
     const rate = failureRate(s);
     const { level, label } = healthLevel(rate);
     return html`<div class="shell">
-      <h1>Request health</h1>
-      <p class="note">
-        Counted since this page was loaded. Only real network attempts count as requests; cache hits and cancelled
-        requests do not.
-      </p>
+      <div class="page-head">
+        <h1>Request health</h1>
+        <p class="note">
+          Counted since this page was loaded. Only real network attempts count as requests; cache hits and cancelled
+          requests do not.
+        </p>
+      </div>
       <div class="summary" role="status" aria-live="polite">
         <span class="badge ${level}">${label}</span>
         <span>Failure rate ${percent(rate)}</span>
       </div>
       <dl>
-        <dt>Requests</dt><dd class="requests">${s.requests}</dd>
-        <dt>Failures</dt><dd class="failures">${s.failures}</dd>
-        <dt>Retries</dt><dd class="retries">${s.retries}</dd>
-        <dt>Cache hits</dt><dd class="cache-hits">${s.cacheHits}</dd>
-        <dt>Cache misses</dt><dd class="cache-misses">${s.cacheMisses}</dd>
-        <dt>Cache hit rate</dt><dd class="cache-hit-rate">${percent(cacheHitRate(s))}</dd>
+        <div class="stat"><dt>Requests</dt><dd class="requests">${s.requests}</dd></div>
+        <div class="stat"><dt>Failures</dt><dd class="failures">${s.failures}</dd></div>
+        <div class="stat"><dt>Retries</dt><dd class="retries">${s.retries}</dd></div>
+        <div class="stat"><dt>Cache hits</dt><dd class="cache-hits">${s.cacheHits}</dd></div>
+        <div class="stat"><dt>Cache misses</dt><dd class="cache-misses">${s.cacheMisses}</dd></div>
+        <div class="stat accent"><dt>Cache hit rate</dt><dd class="cache-hit-rate">${percent(cacheHitRate(s))}</dd></div>
       </dl>
       <div class="actions">
         <button class="btn reset-counters" type="button" @click=${() => statsStore.reset()}>Reset counters</button>
-        <button class="btn clear-cache" type="button" @click=${this._clearCache}>Clear cache</button>
+        <button class="btn primary clear-cache" type="button" @click=${this._clearCache}>Clear cache</button>
       </div>
       <p class="cache-note">
         Pages are cached for up to ${CACHE_TTL_MS / 1000} s (at most ${CACHE_MAX_ENTRIES} pages). Clear the cache if you

@@ -52,9 +52,119 @@ export class AccountExplorer extends LitElement {
         font-family: var(--rx-font-family);
         color: var(--rx-color-text);
       }
-      h1 {
-        margin: 0 0 var(--rx-space-md);
+      /* App header: logo + main navigation */
+      .app-header {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        background: var(--rx-color-background);
+        border-bottom: 1px solid var(--rx-color-border-subtle);
+        box-shadow: var(--rx-shadow-sm);
+      }
+      .app-header-inner,
+      .content {
+        max-width: 1280px;
+        margin: 0 auto;
+        padding-inline: var(--rx-space-lg);
+      }
+      .app-header-inner {
+        display: flex;
+        align-items: center;
+        gap: var(--rx-space-lg);
+        min-height: 64px;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-weight: 700;
         font-size: var(--rx-font-size-lg);
+        letter-spacing: -0.01em;
+        color: var(--rx-color-text);
+        text-decoration: none;
+      }
+      .logo {
+        display: grid;
+        place-items: center;
+        width: 34px;
+        height: 34px;
+        border-radius: 10px;
+        background: var(--rx-color-brand-gradient);
+        color: var(--rx-color-background);
+        box-shadow: var(--rx-shadow-md);
+      }
+      .logo svg {
+        width: 20px;
+        height: 20px;
+      }
+      .main-nav {
+        display: flex;
+        gap: var(--rx-space-xs);
+        align-self: stretch;
+        margin-left: var(--rx-space-md);
+      }
+      .main-nav a {
+        display: flex;
+        align-items: center;
+        padding: 0 var(--rx-space-md);
+        color: var(--rx-color-text-secondary);
+        font-weight: 500;
+        text-decoration: none;
+        border-bottom: 2px solid transparent;
+        transition: color var(--rx-transition), background var(--rx-transition);
+      }
+      .main-nav a:hover {
+        color: var(--rx-color-text);
+        background: var(--rx-color-background-secondary);
+      }
+      .main-nav a:focus-visible {
+        outline: 2px solid var(--rx-color-focus);
+        outline-offset: -2px;
+      }
+      .main-nav a[aria-current='page'] {
+        color: var(--rx-color-brand);
+        border-bottom-color: var(--rx-color-brand);
+      }
+      .user {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-left: auto;
+        font-weight: 500;
+      }
+      .avatar {
+        display: grid;
+        place-items: center;
+        width: 34px;
+        height: 34px;
+        border-radius: 50%;
+        background: var(--rx-color-brand-soft);
+        color: var(--rx-color-brand-strong);
+        font-weight: 700;
+      }
+      @media (max-width: 640px) {
+        .user {
+          display: none;
+        }
+        .app-header-inner {
+          gap: var(--rx-space-md);
+        }
+      }
+      .content {
+        padding-block: var(--rx-space-lg);
+      }
+      .page-head {
+        margin-bottom: var(--rx-space-lg);
+      }
+      h1 {
+        margin: 0;
+        font-size: 24px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+      }
+      .subtitle {
+        margin: var(--rx-space-xs) 0 0;
+        color: var(--rx-color-text-secondary);
       }
       .toolbar {
         display: flex;
@@ -62,27 +172,63 @@ export class AccountExplorer extends LitElement {
         gap: var(--rx-space-md);
         margin-bottom: var(--rx-space-md);
       }
+      .search {
+        position: relative;
+        width: min(420px, 100%);
+      }
+      .search svg {
+        position: absolute;
+        left: 14px;
+        top: 50%;
+        width: 18px;
+        height: 18px;
+        transform: translateY(-50%);
+        color: var(--rx-color-text-secondary);
+        pointer-events: none;
+      }
       input[type='search'] {
         box-sizing: border-box;
-        width: min(360px, 100%);
-        padding: var(--rx-space-sm) var(--rx-space-md);
+        width: 100%;
+        padding: 11px var(--rx-space-md) 11px 42px;
         border: 1px solid var(--rx-color-border);
-        border-radius: var(--rx-radius);
+        border-radius: 999px;
+        background: var(--rx-color-background);
+        box-shadow: var(--rx-shadow-sm);
         font: inherit;
+        transition: border-color var(--rx-transition), box-shadow var(--rx-transition);
+      }
+      input[type='search']::placeholder {
+        color: var(--rx-color-text-secondary);
+      }
+      input[type='search']:hover {
+        border-color: var(--rx-color-text-secondary);
       }
       input[type='search']:focus-visible {
-        outline: 2px solid var(--rx-color-focus);
-        outline-offset: 1px;
+        outline: none;
+        border-color: var(--rx-color-brand);
+        box-shadow: var(--rx-focus-ring);
       }
       .status {
         color: var(--rx-color-text-secondary);
         font-size: var(--rx-font-size-sm);
       }
+      .toolbar .status {
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: var(--rx-color-brand-soft);
+        color: var(--rx-color-brand-strong);
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .toolbar .status:empty {
+        display: none;
+      }
       .table-wrap {
         overflow-x: auto;
-        border: 1px solid var(--rx-color-border);
-        border-radius: var(--rx-radius);
+        border: 1px solid var(--rx-color-border-subtle);
+        border-radius: var(--rx-radius-lg);
         background: var(--rx-color-background);
+        box-shadow: var(--rx-shadow-md);
       }
       table {
         width: 100%;
@@ -90,27 +236,29 @@ export class AccountExplorer extends LitElement {
       }
       th,
       td {
-        padding: var(--rx-space-sm) var(--rx-space-md);
-        border-bottom: 1px solid var(--rx-color-border);
+        padding: 14px var(--rx-space-lg);
+        border-bottom: 1px solid var(--rx-color-border-subtle);
         text-align: left;
         white-space: nowrap;
       }
       th.num,
       td.num {
         text-align: right;
+        font-variant-numeric: tabular-nums;
       }
       th {
+        padding-block: 12px;
         background: var(--rx-color-background-secondary);
         font-size: var(--rx-font-size-sm);
         text-transform: uppercase;
-        letter-spacing: 0.04em;
+        letter-spacing: 0.06em;
         color: var(--rx-color-text-secondary);
       }
       th button {
         display: inline-flex;
         align-items: center;
         gap: var(--rx-space-xs);
-        padding: 0;
+        padding: 2px 0;
         border: 0;
         background: none;
         font: inherit;
@@ -118,26 +266,42 @@ export class AccountExplorer extends LitElement {
         letter-spacing: inherit;
         color: inherit;
         font-weight: 600;
+        transition: color var(--rx-transition);
+      }
+      th button:hover {
+        color: var(--rx-color-brand);
+      }
+      th button span {
+        font-size: 10px;
+        opacity: 0.6;
       }
       th[aria-sort='ascending'] button,
       th[aria-sort='descending'] button {
-        color: var(--rx-color-text);
+        color: var(--rx-color-brand);
+      }
+      th[aria-sort='ascending'] button span,
+      th[aria-sort='descending'] button span {
+        opacity: 1;
       }
       tbody tr:last-child td {
         border-bottom: 0;
       }
       tbody tr.row {
         cursor: pointer;
+        transition: background var(--rx-transition);
       }
       tbody tr.row:hover {
-        background: var(--rx-color-background-secondary);
+        background: var(--rx-color-row-hover);
       }
       .row-open {
         padding: 0;
         border: 0;
         background: none;
         font-weight: 600;
-        color: var(--rx-color-focus);
+        color: var(--rx-color-text);
+      }
+      tbody tr.row:hover .row-open {
+        color: var(--rx-color-brand);
         text-decoration: underline;
       }
       .muted {
@@ -151,7 +315,7 @@ export class AccountExplorer extends LitElement {
         display: block;
         height: 14px;
         border-radius: var(--rx-radius);
-        background: linear-gradient(90deg, var(--rx-color-background-secondary) 25%, var(--rx-color-border) 50%, var(--rx-color-background-secondary) 75%);
+        background: linear-gradient(90deg, var(--rx-color-background-secondary) 25%, var(--rx-color-border-subtle) 50%, var(--rx-color-background-secondary) 75%);
         background-size: 200% 100%;
         animation: shimmer 1.2s linear infinite;
       }
@@ -164,27 +328,57 @@ export class AccountExplorer extends LitElement {
         .skeleton-cell {
           animation: none;
         }
+        * {
+          transition: none !important;
+        }
       }
       .message {
         padding: var(--rx-space-lg);
         text-align: center;
       }
+      .message.empty {
+        padding-block: 48px;
+        color: var(--rx-color-text-secondary);
+      }
+      /* Error state: a friendly card instead of a bare red line */
       .message.error {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding-block: 48px;
+      }
+      .error-icon {
+        display: grid;
+        place-items: center;
+        width: 56px;
+        height: 56px;
+        margin-bottom: var(--rx-space-md);
+        border-radius: 50%;
+        background: var(--rx-color-red-soft);
         color: var(--rx-color-red);
       }
+      .error-icon svg {
+        width: 28px;
+        height: 28px;
+      }
       .message button {
-        margin-top: var(--rx-space-sm);
+        margin-top: var(--rx-space-md);
       }
       .error-title {
         display: block;
-        font-size: var(--rx-font-size-md);
-      }
-      .error-hint {
-        margin: var(--rx-space-xs) 0 0;
+        font-size: var(--rx-font-size-lg);
         color: var(--rx-color-text);
       }
-      .error-code {
+      .error-hint {
+        max-width: 420px;
         margin: var(--rx-space-xs) 0 0;
+        color: var(--rx-color-text-secondary);
+      }
+      .error-code {
+        margin: var(--rx-space-sm) 0 0;
+        padding: 2px 10px;
+        border-radius: 999px;
+        background: var(--rx-color-background-secondary);
         font-size: var(--rx-font-size-sm);
         color: var(--rx-color-text-secondary);
       }
@@ -200,25 +394,6 @@ export class AccountExplorer extends LitElement {
         align-items: center;
         gap: var(--rx-space-sm);
       }
-      .main-nav {
-        display: flex;
-        gap: var(--rx-space-md);
-        margin-bottom: var(--rx-space-md);
-      }
-      .main-nav a {
-        padding: var(--rx-space-xs) 0;
-        color: var(--rx-color-text-secondary);
-        text-decoration: none;
-        border-bottom: 2px solid transparent;
-      }
-      .main-nav a:focus-visible {
-        outline: 2px solid var(--rx-color-focus);
-        outline-offset: 2px;
-      }
-      .main-nav a[aria-current='page'] {
-        color: var(--rx-color-text);
-        border-bottom-color: var(--rx-color-focus);
-      }
       .sr-only {
         position: absolute;
         width: 1px;
@@ -227,8 +402,7 @@ export class AccountExplorer extends LitElement {
         clip: rect(0 0 0 0);
         white-space: nowrap;
       }
-    `,
-  ];
+    `,  ];
 
   constructor() {
     super();
@@ -440,11 +614,26 @@ export class AccountExplorer extends LitElement {
   render() {
     // Single root element: keeps every dynamic part inside an element (happy-dom mis-parses root-level markers).
     return html`<div class="shell" @click=${this._onNavClick}>
-      <nav class="main-nav" aria-label="Main">
-        <a href="/" aria-current=${this._route === '/' ? 'page' : 'false'}>Accounts</a>
-        <a href="/health" aria-current=${this._route === '/health' ? 'page' : 'false'}>Health</a>
-      </nav>
-      ${this._renderRoute()}
+      <header class="app-header">
+        <div class="app-header-inner">
+          <a class="brand" href="/" aria-label="Account Explorer home">
+            <span class="logo" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
+              </svg>
+            </span>
+          </a>
+          <nav class="main-nav" aria-label="Main">
+            <a href="/" aria-current=${this._route === '/' ? 'page' : 'false'}>Accounts</a>
+            <a href="/health" aria-current=${this._route === '/health' ? 'page' : 'false'}>Health</a>
+          </nav>
+          <div class="user">
+            <span class="greeting">Hello, John!</span>
+            <span class="avatar" aria-hidden="true">J</span>
+          </div>
+        </div>
+      </header>
+      <main class="content">${this._renderRoute()}</main>
     </div>`;
   }
 
@@ -458,16 +647,25 @@ export class AccountExplorer extends LitElement {
     const panelOpen = this._selectedId !== null;
     return html`<div class="list">
       <div ?inert=${panelOpen}>
-        <h1>Account Explorer</h1>
+        <div class="page-head">
+          <h1>Account Explorer</h1>
+          <p class="subtitle">Browse, search and review the health of your accounts.</p>
+        </div>
         <div class="toolbar">
           <label class="sr-only" for="search">Search accounts by name</label>
-          <input
-            id="search"
-            type="search"
-            placeholder="Search by name…"
-            .value=${this._search}
-            @input=${this._onSearchInput}
-          />
+          <div class="search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+            <input
+              id="search"
+              type="search"
+              placeholder="Search by name…"
+              .value=${this._search}
+              @input=${this._onSearchInput}
+            />
+          </div>
           <span class="status" role="status" aria-live="polite">${this._statusText()}</span>
         </div>
         ${this._renderBody()} ${this._renderPagination()}
@@ -495,16 +693,22 @@ export class AccountExplorer extends LitElement {
     if (this._status === 'error') {
       return html`<div class="table-wrap">
         <div class="message error" role="alert">
+          <span class="error-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 9v4M12 17h.01" />
+              <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" />
+            </svg>
+          </span>
           <strong class="error-title">${this._errorInfo.title}</strong>
           <p class="error-hint">${this._errorInfo.hint}</p>
           ${this._errorInfo.code ? html`<p class="error-code">Error code: ${this._errorInfo.code}</p>` : ''}
-          <button class="btn" type="button" @click=${() => this._load()}>Retry</button>
+          <button class="btn primary" type="button" @click=${() => this._load()}>Retry</button>
         </div>
       </div>`;
     }
     if (this._status === 'success' && this._rows.length === 0) {
       return html`<div class="table-wrap">
-        <div class="message">
+        <div class="message empty">
           ${this._query ? html`No accounts match “${this._query}”.` : 'No accounts to show.'}
         </div>
       </div>`;
