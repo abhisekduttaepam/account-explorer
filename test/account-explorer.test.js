@@ -1,19 +1,326 @@
-import { describe, it, expect, afterEach } from 'vitest';
-import '../src/account-explorer.js';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
+
+// The component talks to ./api.js (mock API + simulated latency). Replace it so tests control timing.
+vi.mock('../src/api.js', () => ({ fetchAccounts: vi.fn(), fetchAccountDetail: vi.fn() }));
+
+import { fetchAccounts, fetchAccountDetail } from '../src/api.js';
+import { SEARCH_DEBOUNCE_MS } from '../src/account-explorer.js';
+import { RETRY_BASE_DELAY_MS } from '../src/config.js';
+import '../src/account-detail-panel.js';
+
+const account = (n, extra = {}) => ({
+  id: `ACC-${n}`,
+  name: `Account ${n}`,
+  arr: 1000 * n,
+  createdAt: '2025-01-15T10:30:00.000Z',
+  health: 'green',
+  owner: `Owner ${n}`,
+  notes: '',
+  ...extra,
+});
+
+/** A fetchAccounts stand-in whose promise we resolve by hand, and which honours AbortSignal. */
+function deferredFetch() {
+  const calls = [];
+  fetchAccounts.mockImplementation((params) => {
+    return new Promise((resolve, reject) => {
+      const call = { params, resolve, reject };
+      calls.push(call);
+      params.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+    });
+  });
+  return calls;
+}
+
+// Drains pending promise chains (fetch -> retry wrapper -> state) under fake timers, then waits for the render.
+const flush = async (el) => {
+  await vi.advanceTimersByTimeAsync(0);
+  await el.updateComplete;
+};
+
+async function mount() {
+  const el = document.createElement('account-explorer');
+  document.body.appendChild(el);
+  await el.updateComplete;
+  return el;
+}
+
+const rowNames = (el) => [...el.shadowRoot.querySelectorAll('tbody tr.row .row-open')].map((b) => b.textContent.trim());
 
 describe('account-explorer', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+    window.history.replaceState(null, '', '/');
+    vi.useRealTimers();
+  });
+
+  it('shows skeleton rows while loading, then the data', async () => {
+    const calls = deferredFetch();
+    const el = await mount();
+    expect(el.shadowRoot.querySelectorAll('.skeleton-cell').length).toBeGreaterThan(0);
+
+    calls[0].resolve({ total: 2, rows: [account(1), account(2, { owner: null })] });
+    await flush(el);
+
+    expect(rowNames(el)).toEqual(['Account 1', 'Account 2']);
+    expect(el.shadowRoot.textContent).toContain('Unassigned');
+    expect(el.shadowRoot.querySelectorAll('.skeleton-cell').length).toBe(0);
+  });
+
+  it('automatically retries a 503 and recovers without the user doing anything', async () => {
+    const calls = deferredFetch();
+    const el = await mount();
+    calls[0].reject(new Error('503 Service Unavailable'));
+    await flush(el);
+
+    expect(el.shadowRoot.querySelector('[role="status"]').textContent).toContain('Retrying (attempt 2 of 3)');
+    expect(calls).toHaveLength(1); // waiting for the backoff
+
+    await vi.advanceTimersByTimeAsync(RETRY_BASE_DELAY_MS);
+    expect(calls).toHaveLength(2);
+    calls[1].resolve({ total: 1, rows: [account(1)] });
+    await flush(el);
+
+    expect(rowNames(el)).toEqual(['Account 1']);
+    expect(el.shadowRoot.querySelector('[role="alert"]')).toBeNull();
+    expect(el.shadowRoot.querySelector('.health')).toBeNull(); // health readout is hidden for now
+  });
+
+  it('after the retries run out, shows a friendly error (no raw "503 Service Unavailable") and manual retry works', async () => {
+    const calls = deferredFetch();
+    const el = await mount();
+    calls[0].reject(new Error('503 Service Unavailable'));
+    await flush(el);
+    await vi.advanceTimersByTimeAsync(RETRY_BASE_DELAY_MS);
+    calls[1].reject(new Error('503 Service Unavailable'));
+    await flush(el);
+    await vi.advanceTimersByTimeAsync(RETRY_BASE_DELAY_MS * 2);
+    calls[2].reject(new Error('503 Service Unavailable'));
+    await flush(el);
+
+    const alert = el.shadowRoot.querySelector('[role="alert"]');
+    expect(alert.textContent).toContain("We couldn't load your accounts");
+    expect(alert.textContent).toContain('We tried 3 times');
+    expect(alert.textContent).toContain('Error code: 503');
+    expect(alert.textContent).not.toContain('Service Unavailable');
+
+    alert.querySelector('button').click(); // manual retry starts a fresh cycle
+    await flush(el);
+    expect(calls).toHaveLength(4);
+    calls[3].resolve({ total: 1, rows: [account(1)] });
+    await flush(el);
+    expect(rowNames(el)).toEqual(['Account 1']);
+  });
+
+  it('shows an empty state when a search matches nothing', async () => {
+    const calls = deferredFetch();
+    const el = await mount();
+    calls[0].resolve({ total: 1, rows: [account(1)] });
+    await flush(el);
+
+    const input = el.shadowRoot.querySelector('input[type="search"]');
+    input.value = 'zzz';
+    input.dispatchEvent(new Event('input'));
+    vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+    await el.updateComplete;
+    calls[1].resolve({ total: 0, rows: [] });
+    await flush(el);
+
+    expect(el.shadowRoot.textContent).toContain('No accounts match');
+  });
+
+  it('keeps the UI correct when the user types quickly: a stale response can never win', async () => {
+    const calls = deferredFetch();
+    const el = await mount();
+    calls[0].resolve({ total: 1, rows: [account(1)] });
+    await flush(el);
+
+    const input = el.shadowRoot.querySelector('input[type="search"]');
+    const type = (value) => {
+      input.value = value;
+      input.dispatchEvent(new Event('input'));
+    };
+
+    type('a');
+    vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS); // request for "a" starts
+    expect(calls[1].params.search).toBe('a');
+
+    type('ab'); // user keeps typing: the "a" request must be aborted right away
+    expect(calls[1].params.signal.aborted).toBe(true);
+    vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+    expect(calls[2].params.search).toBe('ab');
+
+    // The slow, stale response arrives late and must be ignored.
+    calls[1].resolve({ total: 1, rows: [account(99)] });
+    calls[2].resolve({ total: 1, rows: [account(2)] });
+    await flush(el);
+
+    expect(rowNames(el)).toEqual(['Account 2']);
+  });
+
+  it('debounces: only one request for a burst of keystrokes', async () => {
+    const calls = deferredFetch();
+    const el = await mount();
+    calls[0].resolve({ total: 0, rows: [] });
+    await flush(el);
+
+    const input = el.shadowRoot.querySelector('input[type="search"]');
+    for (const v of ['a', 'ac', 'acc']) {
+      input.value = v;
+      input.dispatchEvent(new Event('input'));
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS / 3);
+    }
+    expect(calls).toHaveLength(1);
+    vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+    expect(calls).toHaveLength(2);
+    expect(calls[1].params.search).toBe('acc');
+  });
+
+  it('sorts on header click, toggles direction, and resets to page 1', async () => {
+    const calls = deferredFetch();
+    const el = await mount();
+    calls[0].resolve({ total: 50, rows: [account(1)] });
+    await flush(el);
+
+    el.shadowRoot.querySelector('nav button:last-child').click(); // go to page 2
+    await el.updateComplete;
+    expect(calls[1].params.page).toBe(2);
+    calls[1].resolve({ total: 50, rows: [account(11)] });
+    await flush(el);
+
+    const arrHeader = [...el.shadowRoot.querySelectorAll('th button')].find((b) => b.textContent.includes('ARR'));
+    arrHeader.click();
+    expect(calls[2].params).toMatchObject({ sort: 'arr', dir: 'asc', page: 1 });
+    calls[2].resolve({ total: 50, rows: [account(1)] });
+    await flush(el);
+    expect(arrHeader.closest('th').getAttribute('aria-sort')).toBe('ascending');
+
+    arrHeader.click();
+    expect(calls[3].params).toMatchObject({ sort: 'arr', dir: 'desc' });
+  });
+
+  it('opens the detail panel on row click and closes it on the close event', async () => {
+    const calls = deferredFetch();
+    fetchAccountDetail.mockResolvedValue({ ...account(1), contacts: [], openCases: 3 });
+    const el = await mount();
+    calls[0].resolve({ total: 1, rows: [account(1)] });
+    await flush(el);
+
+    el.shadowRoot.querySelector('tr.row').click();
+    await el.updateComplete;
+    const panel = el.shadowRoot.querySelector('account-detail-panel');
+    expect(panel.getAttribute('account-id')).toBe('ACC-1');
+
+    panel.dispatchEvent(new CustomEvent('close'));
+    await el.updateComplete;
+    expect(el.shadowRoot.querySelector('account-detail-panel')).toBeNull();
+  });
+});
+
+describe('account-explorer URL state', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+    window.history.replaceState(null, '', '/');
+  });
+  afterEach(() => {
+    document.body.innerHTML = '';
+    window.history.replaceState(null, '', '/');
+    vi.useRealTimers();
+  });
+
+  it('restores search, sort and page from the URL on load', async () => {
+    window.history.replaceState(null, '', '/?q=acme&sort=arr&dir=desc&page=3');
+    const calls = deferredFetch();
+    const el = await mount();
+    expect(calls[0].params).toMatchObject({ search: 'acme', sort: 'arr', dir: 'desc', page: 3 });
+    expect(el.shadowRoot.querySelector('input[type="search"]').value).toBe('acme');
+  });
+
+  it('ignores invalid URL values and falls back to defaults', async () => {
+    window.history.replaceState(null, '', '/?sort=hacker&dir=sideways&page=-4');
+    const calls = deferredFetch();
+    await mount();
+    expect(calls[0].params).toMatchObject({ search: '', sort: 'name', dir: 'asc', page: 1 });
+  });
+
+  it('writes sort and page changes to the URL and restores them on Back', async () => {
+    const calls = deferredFetch();
+    const el = await mount();
+    calls[0].resolve({ total: 50, rows: [account(1)] });
+    await flush(el);
+
+    el.shadowRoot.querySelector('nav button:last-child').click(); // page 2
+    expect(window.location.search).toBe('?page=2');
+    calls[1].resolve({ total: 50, rows: [account(11)] });
+    await flush(el);
+
+    [...el.shadowRoot.querySelectorAll('th button')].find((b) => b.textContent.includes('ARR')).click();
+    expect(window.location.search).toBe('?sort=arr'); // sort change resets to page 1
+    calls[2].resolve({ total: 50, rows: [account(1)] });
+    await flush(el);
+
+    // Simulate the browser's Back button: URL returns to the previous entry, then `popstate` fires.
+    window.history.replaceState(null, '', '/?page=2');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(calls.at(-1).params).toMatchObject({ page: 2, sort: 'name', dir: 'asc' });
+  });
+
+  it('puts the debounced search in the URL (and drops defaults)', async () => {
+    const calls = deferredFetch();
+    const el = await mount();
+    calls[0].resolve({ total: 1, rows: [account(1)] });
+    await flush(el);
+
+    const input = el.shadowRoot.querySelector('input[type="search"]');
+    input.value = 'acme corp';
+    input.dispatchEvent(new Event('input'));
+    expect(window.location.search).toBe(''); // not before the debounce fires
+    vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+    expect(window.location.search).toBe('?q=acme+corp');
+  });
+});
+
+describe('account-detail-panel', () => {
+  beforeEach(() => vi.clearAllMocks());
   afterEach(() => {
     document.body.innerHTML = '';
   });
 
-  it('is registered as a custom element', () => {
-    expect(customElements.get('account-explorer')).toBeDefined();
-  });
-
-  it('renders a heading', async () => {
-    const el = document.createElement('account-explorer');
+  async function mountPanel() {
+    const el = document.createElement('account-detail-panel');
+    el.setAttribute('account-id', 'ACC-42');
     document.body.appendChild(el);
     await el.updateComplete;
-    expect(el.shadowRoot.querySelector('h1').textContent).toBe('Account Explorer');
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+    return el;
+  }
+
+  it('renders notes as text, never as HTML (XSS)', async () => {
+    fetchAccountDetail.mockResolvedValue({
+      ...account(42, { notes: '<img src=x onerror=alert("xss")>' }),
+      contacts: [],
+      openCases: 0,
+    });
+    const el = await mountPanel();
+    expect(el.shadowRoot.querySelector('img')).toBeNull();
+    expect(el.shadowRoot.textContent).toContain('<img src=x onerror=alert("xss")>');
+  });
+
+  it('emits `close` on Escape and on the close button', async () => {
+    fetchAccountDetail.mockResolvedValue({ ...account(42), contacts: [], openCases: 0 });
+    const el = await mountPanel();
+    const onClose = vi.fn();
+    el.addEventListener('close', onClose);
+
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    el.shadowRoot.querySelector('.close').click();
+    expect(onClose).toHaveBeenCalledTimes(2);
   });
 });

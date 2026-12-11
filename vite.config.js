@@ -5,5 +5,11 @@ export default defineConfig({
   test: {
     environment: 'happy-dom',
     include: ['test/**/*.test.js'],
+    coverage: {
+      provider: 'v8',
+      include: ['src/**'],
+      exclude: ['src/mock-api.js'], // provided by the exercise, not our code
+      reporter: ['text', 'html'],
+    },
   },
 });
