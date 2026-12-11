@@ -7,6 +7,21 @@ const clock = (start = 0) => {
 };
 
 describe('TtlCache', () => {
+  it('reports when an entry was stored, and can delete one entry', () => {
+    const c = clock(500);
+    const cache = new TtlCache({ ttlMs: 1000, maxEntries: 5, now: c.now });
+    cache.set('a', 1);
+    cache.set('b', 2);
+    c.advance(300);
+    expect(cache.storedAt('a')).toBe(500);
+    expect(cache.storedAt('missing')).toBeUndefined();
+    cache.delete('a');
+    expect(cache.get('a')).toBeUndefined();
+    expect(cache.get('b')).toBe(2);
+    c.advance(1000);
+    expect(cache.storedAt('b')).toBeUndefined(); // expired
+  });
+
   it('returns what was stored, and undefined for unknown keys', () => {
     const cache = new TtlCache({ ttlMs: 1000, maxEntries: 5, now: clock().now });
     cache.set('a', 1);

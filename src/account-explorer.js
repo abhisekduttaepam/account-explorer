@@ -1,12 +1,12 @@
 import { LitElement, html, css } from 'lit';
 import { repeat } from 'lit/directives/repeat.js';
 import { fetchAccounts } from './api.js';
-import { formatCurrency, formatDateTime, HEALTH_LABEL } from './format.js';
+import { formatCurrency, formatDateTime, formatAgo, HEALTH_LABEL } from './format.js';
 import { buttonStyles, badgeStyles } from './shared-styles.js';
 import { parseUrlState, toSearchString } from './url-state.js';
 import { withRetry } from './retry.js';
 import { describeError } from './errors.js';
-import { MAX_RETRIES, RETRY_BASE_DELAY_MS } from './config.js';
+import { MAX_RETRIES, RETRY_BASE_DELAY_MS, CACHE_TTL_MS } from './config.js';
 import { statsStore } from './request-stats.js';
 import { accountsCache, cacheKey } from './cache.js';
 import './account-detail-panel.js';
@@ -18,6 +18,7 @@ const TITLES = { '/': 'Account Explorer', '/health': 'Health · Account Explorer
 
 export const PAGE_SIZE = 10;
 export const SEARCH_DEBOUNCE_MS = 300;
+export const FRESHNESS_TICK_MS = 10_000; // how often the "Updated … ago" label re-renders
 
 const COLUMNS = [
   { key: 'name', label: 'Name' },
@@ -40,6 +41,8 @@ export class AccountExplorer extends LitElement {
     _sort: { state: true },
     _dir: { state: true },
     _selectedId: { state: true },
+    _updatedAt: { state: true }, // when the rows on screen were fetched (ms since epoch)
+    _now: { state: true }, // clock for the "Updated … ago" label
     _route: { state: true }, // '/' (the list), '/health', or anything else (not found)
   };
 
@@ -146,6 +149,9 @@ export class AccountExplorer extends LitElement {
         .user {
           display: none;
         }
+        .refresh-label {
+          display: none;
+        }
         .app-header-inner {
           gap: var(--rx-space-md);
         }
@@ -168,6 +174,7 @@ export class AccountExplorer extends LitElement {
       }
       .toolbar {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: var(--rx-space-md);
         margin-bottom: var(--rx-space-md);
@@ -222,6 +229,30 @@ export class AccountExplorer extends LitElement {
       }
       .toolbar .status:empty {
         display: none;
+      }
+      .updated {
+        color: var(--rx-color-text-secondary);
+        font-size: var(--rx-font-size-sm);
+        white-space: nowrap;
+      }
+      .refresh {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--rx-space-sm);
+        margin-left: auto;
+        border-radius: 999px;
+      }
+      .refresh svg {
+        width: 16px;
+        height: 16px;
+      }
+      .refresh.spinning svg {
+        animation: spin 0.9s linear infinite;
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
       }
       .table-wrap {
         overflow-x: auto;
@@ -325,7 +356,8 @@ export class AccountExplorer extends LitElement {
         }
       }
       @media (prefers-reduced-motion: reduce) {
-        .skeleton-cell {
+        .skeleton-cell,
+        .refresh.spinning svg {
           animation: none;
         }
         * {
@@ -419,9 +451,17 @@ export class AccountExplorer extends LitElement {
     this._sort = url.sort;
     this._dir = url.dir;
     this._selectedId = null;
+    this._updatedAt = null;
+    this._now = Date.now();
     this._controller = null;
     this._debounceTimer = null;
     this._route = normalizePath(window.location.pathname);
+    this._onVisibility = () => {
+      // A tab left in the background can hold data older than the cache allows: refresh it when the manager returns.
+      if (document.visibilityState !== 'visible' || this._route !== '/' || this._status !== 'success') return;
+      this._now = Date.now();
+      if (this._now - this._updatedAt >= CACHE_TTL_MS) this._load();
+    };
     this._onPopState = () => {
       const route = normalizePath(window.location.pathname);
       if (route !== this._route) this._enterRoute(route);
@@ -432,6 +472,10 @@ export class AccountExplorer extends LitElement {
   connectedCallback() {
     super.connectedCallback();
     window.addEventListener('popstate', this._onPopState);
+    document.addEventListener('visibilitychange', this._onVisibility);
+    this._tick = setInterval(() => {
+      this._now = Date.now();
+    }, FRESHNESS_TICK_MS);
     document.title = TITLES[this._route] ?? 'Not found · Account Explorer';
     if (this._route === '/') this._load();
   }
@@ -464,6 +508,8 @@ export class AccountExplorer extends LitElement {
   disconnectedCallback() {
     super.disconnectedCallback();
     window.removeEventListener('popstate', this._onPopState);
+    document.removeEventListener('visibilitychange', this._onVisibility);
+    clearInterval(this._tick);
     clearTimeout(this._debounceTimer);
     this._controller?.abort();
   }
@@ -492,6 +538,17 @@ export class AccountExplorer extends LitElement {
     return Math.max(1, Math.ceil(this._total / PAGE_SIZE));
   }
 
+  _params() {
+    return { search: this._query, page: this._page, pageSize: PAGE_SIZE, sort: this._sort, dir: this._dir };
+  }
+
+  /** Throws away the cached copy of the page on screen and fetches it again. */
+  _refresh() {
+    if (this._status === 'loading') return;
+    accountsCache.delete(cacheKey(this._params()));
+    this._load();
+  }
+
   /**
    * Always cancels the previous request, so only the latest one can ever update the UI.
    * A fresh cached page is shown immediately without touching the network.
@@ -501,13 +558,7 @@ export class AccountExplorer extends LitElement {
     const controller = new AbortController();
     const { signal } = controller;
     this._controller = controller;
-    const params = {
-      search: this._query,
-      page: this._page,
-      pageSize: PAGE_SIZE,
-      sort: this._sort,
-      dir: this._dir,
-    };
+    const params = this._params();
     const key = cacheKey(params);
     let result = accountsCache.get(key);
     if (result) {
@@ -547,6 +598,8 @@ export class AccountExplorer extends LitElement {
     }
     this._total = total;
     this._rows = rows;
+    this._now = Date.now();
+    this._updatedAt = accountsCache.storedAt(key) ?? this._now;
     this._retryAttempt = 0;
     this._status = 'success';
   }
@@ -667,6 +720,20 @@ export class AccountExplorer extends LitElement {
             />
           </div>
           <span class="status" role="status" aria-live="polite">${this._statusText()}</span>
+          <span class="updated">${this._updatedText()}</span>
+          <button
+            class="btn refresh ${this._status === 'loading' ? 'spinning' : ''}"
+            type="button"
+            aria-label="Refresh accounts"
+            ?disabled=${this._status === 'loading'}
+            @click=${this._refresh}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.6-6.4" />
+              <path d="M21 4v5h-5" />
+            </svg>
+            <span class="refresh-label">Refresh</span>
+          </button>
         </div>
         ${this._renderBody()} ${this._renderPagination()}
       </div>
@@ -677,6 +744,12 @@ export class AccountExplorer extends LitElement {
           ></account-detail-panel>`
         : ''}
     </div>`;
+  }
+
+  /** "Updated 40 s ago": how old the rows on screen are. Empty until the first successful load. */
+  _updatedText() {
+    if (this._status !== 'success' || this._updatedAt === null) return '';
+    return `Updated ${formatAgo(this._now - this._updatedAt)}`;
   }
 
   _statusText() {

@@ -10,3 +10,11 @@ export function formatDateTime(iso) {
 }
 
 export const HEALTH_LABEL = { green: 'Healthy', yellow: 'At risk', red: 'Critical' };
+
+/** "just now", "40 s ago", "3 min ago": how long ago something happened, for freshness labels. */
+export function formatAgo(ms) {
+  const seconds = Math.floor(Math.max(0, ms) / 1000);
+  if (seconds < 10) return 'just now';
+  if (seconds < 60) return `${Math.floor(seconds / 10) * 10} s ago`;
+  return `${Math.floor(seconds / 60)} min ago`;
+}

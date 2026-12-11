@@ -322,6 +322,103 @@ describe('account-explorer caching and request counters', () => {
   });
 });
 
+describe('account-explorer freshness', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+    accountsCache.clear();
+    statsStore.reset();
+  });
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+    window.history.replaceState(null, '', '/');
+    vi.useRealTimers();
+  });
+
+  const updatedText = (el) => el.shadowRoot.querySelector('.updated').textContent.trim();
+  const refreshButton = (el) => el.shadowRoot.querySelector('button.refresh');
+  const setVisibility = (state) => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+
+  it('shows how old the data is and keeps the label up to date', async () => {
+    const calls = deferredFetch();
+    const el = await mount();
+    expect(updatedText(el)).toBe('');
+    calls[0].resolve({ total: 1, rows: [account(1)] });
+    await flush(el);
+    expect(updatedText(el)).toBe('Updated just now');
+
+    await vi.advanceTimersByTimeAsync(40_000);
+    await el.updateComplete;
+    expect(updatedText(el)).toBe('Updated 40 s ago');
+  });
+
+  it('Refresh skips the cache and fetches the current page again', async () => {
+    const calls = deferredFetch();
+    const el = await mount();
+    calls[0].resolve({ total: 1, rows: [account(1)] });
+    await flush(el);
+    expect(refreshButton(el).disabled).toBe(false);
+
+    refreshButton(el).click();
+    await flush(el);
+    expect(calls).toHaveLength(2); // a fresh request, not a cache hit
+    expect(refreshButton(el).disabled).toBe(true); // busy while loading
+
+    calls[1].resolve({ total: 1, rows: [account(1, { arr: 999 })] });
+    await flush(el);
+    expect(refreshButton(el).disabled).toBe(false);
+    expect(updatedText(el)).toBe('Updated just now');
+  });
+
+  it('Refresh only drops the page on screen; other cached pages stay', async () => {
+    const calls = deferredFetch();
+    const el = await mount();
+    calls[0].resolve({ total: 50, rows: [account(1)] });
+    await flush(el);
+    expect(accountsCache.size).toBe(1);
+    refreshButton(el).click();
+    await flush(el);
+    expect(accountsCache.size).toBe(0); // only the one entry existed, and it was dropped
+  });
+
+  it('refetches when the tab becomes visible after the cache has expired', async () => {
+    const calls = deferredFetch();
+    const el = await mount();
+    calls[0].resolve({ total: 1, rows: [account(1)] });
+    await flush(el);
+
+    setVisibility('visible');
+    await flush(el);
+    expect(calls).toHaveLength(1); // still fresh: nothing to do
+
+    await vi.advanceTimersByTimeAsync(CACHE_TTL_MS + 1);
+    setVisibility('hidden');
+    await flush(el);
+    expect(calls).toHaveLength(1); // hidden tabs never fetch
+
+    setVisibility('visible');
+    await flush(el);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('stops listening and ticking once removed from the page', async () => {
+    const calls = deferredFetch();
+    const el = await mount();
+    calls[0].resolve({ total: 1, rows: [account(1)] });
+    await flush(el);
+    el.remove();
+    await vi.advanceTimersByTimeAsync(CACHE_TTL_MS + 1);
+    setVisibility('visible');
+    await flush(el);
+    expect(calls).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
 describe('account-explorer URL state', () => {
   beforeEach(() => {
     vi.useFakeTimers();

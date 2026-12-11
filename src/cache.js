@@ -26,9 +26,20 @@ export class TtlCache {
     return entry.value;
   }
 
+  /** When the entry was stored (ms since epoch), or undefined if missing or expired. Does not count as a use. */
+  storedAt(key) {
+    const entry = this._entries.get(key);
+    return entry && this._now() < entry.expiresAt ? entry.storedAt : undefined;
+  }
+
+  delete(key) {
+    this._entries.delete(key);
+  }
+
   set(key, value) {
     this._entries.delete(key);
-    this._entries.set(key, { value, expiresAt: this._now() + this._ttlMs });
+    const storedAt = this._now();
+    this._entries.set(key, { value, storedAt, expiresAt: storedAt + this._ttlMs });
     while (this._entries.size > this._maxEntries) {
       this._entries.delete(this._entries.keys().next().value);
     }
