@@ -82,7 +82,7 @@ describe('request stats', () => {
     let s = initialStats;
     for (const ok of [true, true, true, true, true, true, true, true, true, false]) s = recordAttempt(s, ok);
     s = recordRetry(s);
-    expect(s).toEqual({ requests: 10, failures: 1, retries: 1 });
+    expect(s).toMatchObject({ requests: 10, failures: 1, retries: 1 });
     expect(failureRate(s)).toBeCloseTo(0.1);
     expect(healthLevel(0.1).level).toBe('yellow');
     expect(healthLevel(0.01).level).toBe('green');

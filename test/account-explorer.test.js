@@ -5,7 +5,9 @@ vi.mock('../src/api.js', () => ({ fetchAccounts: vi.fn(), fetchAccountDetail: vi
 
 import { fetchAccounts, fetchAccountDetail } from '../src/api.js';
 import { SEARCH_DEBOUNCE_MS } from '../src/account-explorer.js';
-import { RETRY_BASE_DELAY_MS } from '../src/config.js';
+import { RETRY_BASE_DELAY_MS, CACHE_TTL_MS } from '../src/config.js';
+import { accountsCache } from '../src/cache.js';
+import { statsStore } from '../src/request-stats.js';
 import '../src/account-detail-panel.js';
 
 const account = (n, extra = {}) => ({
@@ -51,6 +53,8 @@ describe('account-explorer', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.clearAllMocks();
+    accountsCache.clear();
+    statsStore.reset();
   });
 
   afterEach(() => {
@@ -239,10 +243,91 @@ describe('account-explorer', () => {
   });
 });
 
+describe('account-explorer caching and request counters', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+    accountsCache.clear();
+    statsStore.reset();
+  });
+  afterEach(() => {
+    document.body.innerHTML = '';
+    window.history.replaceState(null, '', '/');
+    vi.useRealTimers();
+  });
+
+  const goToPage = async (el, label, calls, result) => {
+    [...el.shadowRoot.querySelectorAll('nav button')].find((b) => b.textContent.includes(label)).click();
+    if (result) calls.at(-1).resolve(result);
+    await flush(el);
+  };
+
+  it('serves a page you have already seen from the cache: instantly, with no request', async () => {
+    const calls = deferredFetch();
+    const el = await mount();
+    calls[0].resolve({ total: 50, rows: [account(1)] });
+    await flush(el);
+    await goToPage(el, 'Next', calls, null);
+    calls[1].resolve({ total: 50, rows: [account(11)] });
+    await flush(el);
+    expect(calls).toHaveLength(2);
+
+    await goToPage(el, 'Prev', calls, null); // page 1 again
+    expect(calls).toHaveLength(2); // no new request
+    expect(rowNames(el)).toEqual(['Account 1']);
+    expect(el.shadowRoot.querySelector('table').getAttribute('aria-busy')).toBe('false');
+    expect(statsStore.get()).toMatchObject({ cacheHits: 1, cacheMisses: 2, requests: 2 });
+  });
+
+  it('refetches once a cached page is older than the TTL', async () => {
+    const calls = deferredFetch();
+    const el = await mount();
+    calls[0].resolve({ total: 50, rows: [account(1)] });
+    await flush(el);
+    await goToPage(el, 'Next', calls, null);
+    calls[1].resolve({ total: 50, rows: [account(11)] });
+    await flush(el);
+
+    await vi.advanceTimersByTimeAsync(CACHE_TTL_MS + 1);
+    await goToPage(el, 'Prev', calls, null);
+    expect(calls).toHaveLength(3); // page 1 expired, so it went back to the network
+  });
+
+  it('never caches a failure: Retry goes back to the network', async () => {
+    const calls = deferredFetch();
+    const el = await mount();
+    for (let i = 0; i < 3; i++) {
+      calls[i].reject(new Error('503 Service Unavailable'));
+      await flush(el);
+      await vi.advanceTimersByTimeAsync(RETRY_BASE_DELAY_MS * 2 ** i);
+    }
+    expect(el.shadowRoot.querySelector('[role="alert"]')).not.toBeNull();
+    expect(accountsCache.size).toBe(0);
+
+    el.shadowRoot.querySelector('[role="alert"] button').click();
+    await flush(el);
+    expect(calls).toHaveLength(4);
+  });
+
+  it('counts requests, failures, retries and cache lookups for the /health page', async () => {
+    const calls = deferredFetch();
+    const el = await mount();
+    calls[0].reject(new Error('503 Service Unavailable'));
+    await flush(el);
+    await vi.advanceTimersByTimeAsync(RETRY_BASE_DELAY_MS);
+    calls[1].resolve({ total: 1, rows: [account(1)] });
+    await flush(el);
+
+    expect(statsStore.get()).toEqual({ requests: 2, failures: 1, retries: 1, cacheHits: 0, cacheMisses: 1 });
+  });
+});
+
 describe('account-explorer URL state', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.clearAllMocks();
+    accountsCache.clear();
+    statsStore.reset();
     window.history.replaceState(null, '', '/');
   });
   afterEach(() => {
@@ -285,7 +370,11 @@ describe('account-explorer URL state', () => {
     // Simulate the browser's Back button: URL returns to the previous entry, then `popstate` fires.
     window.history.replaceState(null, '', '/?page=2');
     window.dispatchEvent(new PopStateEvent('popstate'));
-    expect(calls.at(-1).params).toMatchObject({ page: 2, sort: 'name', dir: 'asc' });
+    await el.updateComplete;
+    // Page 2 (default sort) was loaded earlier, so Back shows it from the cache without a request.
+    expect(calls).toHaveLength(3);
+    expect(rowNames(el)).toEqual(['Account 11']);
+    expect(el.shadowRoot.querySelector('select, [aria-busy="true"]')).toBeNull();
   });
 
   it('puts the debounced search in the URL (and drops defaults)', async () => {
@@ -432,5 +521,40 @@ describe('account-detail-panel error and retry paths', () => {
     expect(el.shadowRoot.textContent).toContain('Account 42');
     // The Retry button is gone, so focus must not be lost to <body>.
     expect(el.shadowRoot.activeElement).toBe(el.shadowRoot.querySelector('.close'));
+  });
+  it('says it is retrying while the backoff wait is in progress', async () => {
+    fetchAccountDetail.mockRejectedValueOnce(new Error('503 Service Unavailable')).mockResolvedValue(detail());
+    const el = await mountPanel();
+
+    const status = el.shadowRoot.querySelector('[role="status"]');
+    expect(status.textContent).toContain('Having trouble connecting. Retrying (attempt 2 of 3)');
+    expect(el.shadowRoot.querySelector('[role="alert"]')).toBeNull();
+
+    await flush(el, RETRY_BASE_DELAY_MS);
+    expect(el.shadowRoot.querySelector('[role="status"]')).toBeNull();
+    expect(el.shadowRoot.textContent).toContain('Account 42');
+  });
+
+  it('wraps Tab and Shift+Tab between Close and Retry in the error state', async () => {
+    fetchAccountDetail.mockRejectedValue(new Error('404 Not Found'));
+    const el = await mountPanel();
+    const close = el.shadowRoot.querySelector('.close');
+    const retry = el.shadowRoot.querySelector('[role="alert"] button');
+    expect(retry).not.toBeNull();
+
+    const press = (shiftKey) => {
+      const ev = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true });
+      el.dispatchEvent(ev);
+      return ev;
+    };
+
+    close.focus();
+    expect(press(true).defaultPrevented).toBe(true); // Shift+Tab on the first element wraps to the last
+    expect(el.shadowRoot.activeElement).toBe(retry);
+
+    expect(press(false).defaultPrevented).toBe(true); // Tab on the last element wraps to the first
+    expect(el.shadowRoot.activeElement).toBe(close);
+
+    expect(press(false).defaultPrevented).toBe(false); // Tab in the middle is left to the browser
   });
 });

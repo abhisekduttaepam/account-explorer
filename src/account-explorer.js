@@ -7,8 +7,14 @@ import { parseUrlState, toSearchString } from './url-state.js';
 import { withRetry } from './retry.js';
 import { describeError } from './errors.js';
 import { MAX_RETRIES, RETRY_BASE_DELAY_MS } from './config.js';
-import { initialStats, recordAttempt, recordRetry } from './request-stats.js';
+import { statsStore } from './request-stats.js';
+import { accountsCache, cacheKey } from './cache.js';
 import './account-detail-panel.js';
+import './health-page.js';
+
+// Routes: this element is the app's entry point (index.html), so it also decides between the list and /health.
+const normalizePath = (path) => (path.length > 1 ? path.replace(/\/+$/, '') : path);
+const TITLES = { '/': 'Account Explorer', '/health': 'Health · Account Explorer' };
 
 export const PAGE_SIZE = 10;
 export const SEARCH_DEBOUNCE_MS = 300;
@@ -28,13 +34,13 @@ export class AccountExplorer extends LitElement {
     _status: { state: true }, // 'loading' | 'success' | 'error'
     _errorInfo: { state: true }, // { title, hint, code } for the error panel
     _retryAttempt: { state: true }, // 0, or the attempt number currently being retried
-    _health: { state: true }, // request counters; collected but not displayed for now
     _search: { state: true }, // what is typed in the box
     _query: { state: true }, // debounced value actually sent to the API
     _page: { state: true },
     _sort: { state: true },
     _dir: { state: true },
     _selectedId: { state: true },
+    _route: { state: true }, // '/' (the list), '/health', or anything else (not found)
   };
 
   static styles = [
@@ -194,6 +200,25 @@ export class AccountExplorer extends LitElement {
         align-items: center;
         gap: var(--rx-space-sm);
       }
+      .main-nav {
+        display: flex;
+        gap: var(--rx-space-md);
+        margin-bottom: var(--rx-space-md);
+      }
+      .main-nav a {
+        padding: var(--rx-space-xs) 0;
+        color: var(--rx-color-text-secondary);
+        text-decoration: none;
+        border-bottom: 2px solid transparent;
+      }
+      .main-nav a:focus-visible {
+        outline: 2px solid var(--rx-color-focus);
+        outline-offset: 2px;
+      }
+      .main-nav a[aria-current='page'] {
+        color: var(--rx-color-text);
+        border-bottom-color: var(--rx-color-focus);
+      }
       .sr-only {
         position: absolute;
         width: 1px;
@@ -212,7 +237,6 @@ export class AccountExplorer extends LitElement {
     this._status = 'loading';
     this._errorInfo = null;
     this._retryAttempt = 0;
-    this._health = initialStats;
     // Initial view state comes from the URL (validated), so refresh / shared links restore it.
     const url = parseUrlState(window.location.search);
     this._search = url.query;
@@ -223,13 +247,44 @@ export class AccountExplorer extends LitElement {
     this._selectedId = null;
     this._controller = null;
     this._debounceTimer = null;
-    this._onPopState = () => this._restoreFromUrl();
+    this._route = normalizePath(window.location.pathname);
+    this._onPopState = () => {
+      const route = normalizePath(window.location.pathname);
+      if (route !== this._route) this._enterRoute(route);
+      else if (route === '/') this._restoreFromUrl();
+    };
   }
 
   connectedCallback() {
     super.connectedCallback();
     window.addEventListener('popstate', this._onPopState);
-    this._load();
+    document.title = TITLES[this._route] ?? 'Not found · Account Explorer';
+    if (this._route === '/') this._load();
+  }
+
+  /** Switches page. Leaving the list cancels its request and pending search; entering it re-applies the URL. */
+  _enterRoute(route) {
+    if (this._route === '/') {
+      clearTimeout(this._debounceTimer);
+      this._controller?.abort();
+      this._selectedId = null;
+    }
+    this._route = route;
+    document.title = TITLES[route] ?? 'Not found · Account Explorer';
+    if (route === '/') this._restoreFromUrl();
+  }
+
+  /** Plain left-clicks on in-app links navigate without a page load, so the request counters survive. */
+  _onNavClick(e) {
+    const link = e.target.closest?.('a[href]');
+    if (!link || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const url = new URL(link.href, window.location.href);
+    const route = normalizePath(url.pathname);
+    if (url.origin !== window.location.origin || !(route in TITLES)) return;
+    e.preventDefault();
+    if (route === this._route) return;
+    window.history.pushState(null, '', url.pathname + url.search);
+    this._enterRoute(route);
   }
 
   disconnectedCallback() {
@@ -263,14 +318,15 @@ export class AccountExplorer extends LitElement {
     return Math.max(1, Math.ceil(this._total / PAGE_SIZE));
   }
 
-  /** Always cancels the previous request, so only the latest one can ever update the UI. */
+  /**
+   * Always cancels the previous request, so only the latest one can ever update the UI.
+   * A fresh cached page is shown immediately without touching the network.
+   */
   async _load() {
     this._controller?.abort();
     const controller = new AbortController();
     const { signal } = controller;
     this._controller = controller;
-    this._status = 'loading';
-    this._retryAttempt = 0;
     const params = {
       search: this._query,
       page: this._page,
@@ -278,45 +334,57 @@ export class AccountExplorer extends LitElement {
       sort: this._sort,
       dir: this._dir,
     };
-    try {
-      const { total, rows } = await withRetry(() => this._attempt(params, signal), {
-        retries: MAX_RETRIES,
-        baseDelayMs: RETRY_BASE_DELAY_MS,
-        signal,
-        onRetry: ({ attempt }) => {
-          if (signal.aborted) return;
-          this._health = recordRetry(this._health);
-          this._retryAttempt = attempt;
-        },
-      });
-      if (signal.aborted) return;
-      const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
-      if (this._page > lastPage) {
-        // e.g. the result set shrank while we were on a later page
-        this._page = lastPage;
-        this._syncUrl({ replace: true });
-        return this._load();
+    const key = cacheKey(params);
+    let result = accountsCache.get(key);
+    if (result) {
+      statsStore.cacheHit();
+    } else {
+      statsStore.cacheMiss();
+      this._status = 'loading';
+      this._retryAttempt = 0;
+      try {
+        result = await withRetry(() => this._attempt(params, signal), {
+          retries: MAX_RETRIES,
+          baseDelayMs: RETRY_BASE_DELAY_MS,
+          signal,
+          onRetry: ({ attempt }) => {
+            if (signal.aborted) return;
+            statsStore.retry();
+            this._retryAttempt = attempt;
+          },
+        });
+      } catch (err) {
+        if (signal.aborted || err?.name === 'AbortError') return;
+        this._errorInfo = describeError(err, { what: 'your accounts' });
+        this._retryAttempt = 0;
+        this._status = 'error';
+        return; // failures are never cached, so Retry always goes back to the network
       }
-      this._total = total;
-      this._rows = rows;
-      this._retryAttempt = 0;
-      this._status = 'success';
-    } catch (err) {
-      if (signal.aborted || err?.name === 'AbortError') return;
-      this._errorInfo = describeError(err, { what: 'your accounts' });
-      this._retryAttempt = 0;
-      this._status = 'error';
+      if (signal.aborted) return;
+      accountsCache.set(key, result);
     }
+    const { total, rows } = result;
+    const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
+    if (this._page > lastPage) {
+      // e.g. the result set shrank while we were on a later page
+      this._page = lastPage;
+      this._syncUrl({ replace: true });
+      return this._load();
+    }
+    this._total = total;
+    this._rows = rows;
+    this._retryAttempt = 0;
+    this._status = 'success';
   }
 
-  /** One network attempt; records it in the health counters (aborted requests are not failures). */
+  /** One network attempt; records it in the request counters (aborted requests are not failures). */
   async _attempt(params, signal) {
     try {
       const result = await fetchAccounts({ ...params, signal });
-      if (!signal.aborted) this._health = recordAttempt(this._health, true);
+      if (!signal.aborted) statsStore.attempt(true);
       return result;
     } catch (err) {
-      if (!signal.aborted && err?.name !== 'AbortError') this._health = recordAttempt(this._health, false);
+      if (!signal.aborted && err?.name !== 'AbortError') statsStore.attempt(false);
       throw err;
     }
   }
@@ -370,9 +438,25 @@ export class AccountExplorer extends LitElement {
   }
 
   render() {
-    const panelOpen = this._selectedId !== null;
     // Single root element: keeps every dynamic part inside an element (happy-dom mis-parses root-level markers).
-    return html`<div class="shell">
+    return html`<div class="shell" @click=${this._onNavClick}>
+      <nav class="main-nav" aria-label="Main">
+        <a href="/" aria-current=${this._route === '/' ? 'page' : 'false'}>Accounts</a>
+        <a href="/health" aria-current=${this._route === '/health' ? 'page' : 'false'}>Health</a>
+      </nav>
+      ${this._renderRoute()}
+    </div>`;
+  }
+
+  _renderRoute() {
+    if (this._route === '/health') return html`<health-page></health-page>`;
+    if (this._route !== '/') return html`<p>Page not found. <a href="/">Back to accounts</a></p>`;
+    return this._renderList();
+  }
+
+  _renderList() {
+    const panelOpen = this._selectedId !== null;
+    return html`<div class="list">
       <div ?inert=${panelOpen}>
         <h1>Account Explorer</h1>
         <div class="toolbar">

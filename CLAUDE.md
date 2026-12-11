@@ -32,7 +32,9 @@ Data flow: `account-explorer.js` → `api.js` (adds simulated latency) → `mock
 - **Error wording (`src/errors.js`)**: `describeError` maps raw errors (the mock throws `"503 Service Unavailable"`-style messages, parsed by `statusOf`) to `{ title, hint, code }`. UI shows these, never the raw message.
 - **URL state (`src/url-state.js`)**: search/sort/dir/page are mirrored to the query string (`?q=&sort=&dir=&page=`), defaults omitted, values validated against a whitelist. Page and sort changes `pushState`; the debounced search uses `replaceState`; `popstate` re-applies the URL and reloads.
 - **Detail panel** is a separate element (`account-detail-panel.js`) that fetches its own data from an `account-id` attribute and emits a plain `close` event. The parent removes it and returns focus to the row. While it is open the rest of the page is `inert`.
-- **`src/request-stats.js`**: request/failure/retry counters are collected in the explorer (`_health`) but intentionally not displayed right now (the UI was removed; the counters were kept so it can be re-added).
+- **`src/request-stats.js`**: pure counter functions plus a shared `statsStore` (requests, failures, retries, cache hits/misses). The explorer records into it; the `/health` page (`src/health-page.js`) subscribes and shows it live. Counters are in-memory, per page load, and only survive client-side navigation (a full reload resets them).
+- **Routing (inside `account-explorer.js`)**: the entry point stays `<account-explorer>` in `index.html` (a `check-constraints` rule). The element holds a `_route` state: `/` renders the list, `/health` renders `<health-page>`, anything else a not-found message. Nav links use `pushState`, so counters survive. Leaving `/` aborts the request and pending search; entering it re-applies the URL. A static host needs an SPA fallback to `index.html` for `/health` (Vite dev/preview already do this).
+- **Caching (`src/cache.js`)**: `accountsCache` (TTL `CACHE_TTL_MS`, LRU cap `CACHE_MAX_ENTRIES`, both in `config.js`) stores successful account-list pages keyed by search/sort/dir/page/pageSize. A fresh hit skips the network and the loading state. Failures are never cached, so the Retry button always refetches. The detail panel is not cached. The `/health` page has a "Clear cache" button for when a manager needs fresh data before the TTL expires.
 - Shared CSS (buttons, health badges) is in `src/shared-styles.js`; formatting (currency, locale/time-zone dates) in `src/format.js`.
 
 ## Gotchas
@@ -43,6 +45,7 @@ Data flow: `account-explorer.js` → `api.js` (adds simulated latency) → `mock
 
 ## Testing conventions
 
+- The cache and stats store are module-level singletons: call `accountsCache.clear()` and `statsStore.reset()` in `beforeEach` of any test that mounts the explorer, or earlier tests leak pages and counters into later ones.
 - Tests mock `../src/api.js` (`vi.mock`) and drive requests with a hand-resolved promise helper (`deferredFetch`) that rejects with `AbortError` on abort, to test races and retries deterministically.
 - Explorer tests use fake timers; the `flush` helper advances timers by 0 ms to drain the fetch → retry → state promise chain before awaiting `updateComplete`. After rejecting a request, advance by `RETRY_BASE_DELAY_MS` (then ×2) to trigger the next attempt.
 - URL-state tests reset the URL with `history.replaceState(null, '', '/')` in `afterEach`; "Back" is simulated by setting the URL and dispatching `popstate`.
