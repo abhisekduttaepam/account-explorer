@@ -1,6 +1,6 @@
 ---
 name: commit
-description: Commit the current changes after running the check-constraints skill (blocking) and the stage-check skill (informational summary). Stops and reports if any constraint is violated; otherwise commits with a message starting "changes: [TASK-ID] ...". Use when asked to commit, save changes to git, or make a commit.
+description: Commit the current changes after running the check-constraints skill (blocking). Stops and reports if any constraint is violated; otherwise commits with a message starting "changes: [TASK-ID] ...". Use when asked to commit, save changes to git, or make a commit.
 ---
 
 # Commit
@@ -13,7 +13,6 @@ Commit the working-tree changes, but only if the project constraints pass. Never
    - If it reports any violation: **stop**. Show the violations table and tell the user what must change. Do not stage or commit anything.
    - If it passes: continue.
 
-   **Then run `stage-check`** (invoke that skill) as an informational progress check. It never blocks the commit: unfinished stages are normal on an in-progress commit. Show only a compact summary (one line per stage with counts of done / partial / missing, plus any ❌ items), not the full tables. Continue to the next step regardless of the result.
 
 2. **Find the task id**, in this order:
    1. An id the user gave in the request.
