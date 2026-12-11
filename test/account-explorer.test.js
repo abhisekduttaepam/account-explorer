@@ -402,7 +402,7 @@ describe('account-explorer freshness', () => {
     expect(rowNames(el)).toEqual(['Account 1']);
   });
 
-  it('Refresh that fails shows the error state, and Retry recovers', async () => {
+  it('Refresh that fails shows the error state, and Refresh recovers', async () => {
     const calls = deferredFetch();
     const el = await mount();
     calls[0].resolve({ total: 1, rows: [account(1)] });
