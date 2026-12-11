@@ -117,6 +117,23 @@ describe('account-explorer', () => {
     expect(rowNames(el)).toEqual(['Account 1']);
   });
 
+  it('cleans up when removed from the page: aborts the in-flight request and drops a pending search', async () => {
+    const calls = deferredFetch();
+    const el = await mount();
+    expect(calls).toHaveLength(1);
+    const { signal } = calls[0].params;
+    expect(signal.aborted).toBe(false);
+
+    const input = el.shadowRoot.querySelector('#search');
+    input.value = 'acme';
+    input.dispatchEvent(new Event('input'));
+    el.remove();
+    expect(signal.aborted).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS * 2);
+    expect(calls).toHaveLength(1); // the debounced search never fired
+  });
+
   it('shows an empty state when a search matches nothing', async () => {
     const calls = deferredFetch();
     const el = await mount();
@@ -322,5 +339,98 @@ describe('account-detail-panel', () => {
     el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     el.shadowRoot.querySelector('.close').click();
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('moves focus into the dialog and keeps Tab / Shift+Tab inside it', async () => {
+    fetchAccountDetail.mockResolvedValue({ ...account(42), contacts: [], openCases: 0 });
+    const el = await mountPanel();
+    const close = el.shadowRoot.querySelector('.close');
+    expect(el.shadowRoot.activeElement).toBe(close);
+
+    const tab = (shiftKey) => {
+      const ev = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true });
+      el.dispatchEvent(ev);
+      return ev;
+    };
+    // Close is both the first and the last focusable element, so focus must never leave it.
+    expect(tab(false).defaultPrevented).toBe(true);
+    expect(el.shadowRoot.activeElement).toBe(close);
+    expect(tab(true).defaultPrevented).toBe(true);
+    expect(el.shadowRoot.activeElement).toBe(close);
+  });
+});
+
+describe('account-detail-panel error and retry paths', () => {
+  const detail = () => ({ ...account(42), contacts: [], openCases: 3 });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+  });
+  afterEach(() => {
+    document.body.innerHTML = '';
+    vi.useRealTimers();
+  });
+
+  async function mountPanel() {
+    const el = document.createElement('account-detail-panel');
+    el.setAttribute('account-id', 'ACC-42');
+    document.body.appendChild(el);
+    await el.updateComplete;
+    await vi.advanceTimersByTimeAsync(0);
+    await el.updateComplete;
+    return el;
+  }
+  const flush = async (el, ms = 0) => {
+    await vi.advanceTimersByTimeAsync(ms);
+    await el.updateComplete;
+  };
+
+  it('shows the 404 hint, hides the raw message, and does not retry a client error', async () => {
+    fetchAccountDetail.mockRejectedValue(new Error('404 Not Found'));
+    const el = await mountPanel();
+    await flush(el, RETRY_BASE_DELAY_MS * 4); // long enough for any retry to have fired
+
+    const alert = el.shadowRoot.querySelector('[role="alert"]');
+    expect(alert.textContent).toContain("We couldn't load this account");
+    expect(alert.textContent).toContain('It may have been removed or moved.');
+    expect(alert.textContent).toContain('Error code: 404');
+    expect(alert.textContent).not.toContain('Not Found');
+    expect(fetchAccountDetail).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries a 503 automatically and recovers without user action', async () => {
+    fetchAccountDetail.mockRejectedValueOnce(new Error('503 Service Unavailable')).mockResolvedValue(detail());
+    const el = await mountPanel();
+    expect(fetchAccountDetail).toHaveBeenCalledTimes(1);
+    expect(el.shadowRoot.querySelector('[role="alert"]')).toBeNull();
+
+    await flush(el, RETRY_BASE_DELAY_MS);
+    expect(fetchAccountDetail).toHaveBeenCalledTimes(2);
+    expect(el.shadowRoot.querySelector('[role="alert"]')).toBeNull();
+    expect(el.shadowRoot.textContent).toContain('Account 42');
+    expect(el.shadowRoot.textContent).toContain('Open cases');
+  });
+
+  it('after the retries run out shows a friendly error, and the Retry button starts a fresh cycle', async () => {
+    fetchAccountDetail.mockRejectedValue(new Error('503 Service Unavailable'));
+    const el = await mountPanel();
+    await flush(el, RETRY_BASE_DELAY_MS);
+    await flush(el, RETRY_BASE_DELAY_MS * 2);
+    expect(fetchAccountDetail).toHaveBeenCalledTimes(3);
+
+    const alert = el.shadowRoot.querySelector('[role="alert"]');
+    expect(alert.textContent).toContain('We tried 3 times');
+    expect(alert.textContent).toContain('Error code: 503');
+    expect(alert.textContent).not.toContain('Service Unavailable');
+
+    fetchAccountDetail.mockReset().mockResolvedValue(detail());
+    alert.querySelector('button').click();
+    await flush(el);
+    expect(fetchAccountDetail).toHaveBeenCalledTimes(1);
+    expect(el.shadowRoot.querySelector('[role="alert"]')).toBeNull();
+    expect(el.shadowRoot.textContent).toContain('Account 42');
+    // The Retry button is gone, so focus must not be lost to <body>.
+    expect(el.shadowRoot.activeElement).toBe(el.shadowRoot.querySelector('.close'));
   });
 });

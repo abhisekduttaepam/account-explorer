@@ -116,6 +116,8 @@ export class AccountDetailPanel extends LitElement {
       if (e.key === 'Escape') {
         e.stopPropagation();
         this._close();
+      } else if (e.key === 'Tab') {
+        this._trapTab(e);
       }
     };
   }
@@ -138,6 +140,26 @@ export class AccountDetailPanel extends LitElement {
 
   updated(changed) {
     if (changed.has('accountId')) this._load();
+    // The Retry button disappears once loading starts; don't leave focus on <body>.
+    if (changed.has('_status') && !this.shadowRoot.activeElement) {
+      this.shadowRoot.querySelector('.close')?.focus();
+    }
+  }
+
+  /** Keep Tab / Shift+Tab cycling inside the dialog (the page behind is inert, this makes it explicit). */
+  _trapTab(e) {
+    const items = [...this.shadowRoot.querySelectorAll('button:not([disabled]), [tabindex]:not([tabindex="-1"])')];
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    const active = this.shadowRoot.activeElement;
+    if (e.shiftKey && (active === first || !active)) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && (active === last || !active)) {
+      e.preventDefault();
+      first.focus();
+    }
   }
 
   async _load() {
